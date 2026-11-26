@@ -1,0 +1,258 @@
+name: Build Floating Companion APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Create Android project
+        run: |
+          mkdir -p app/src/main/java/com/lwcompanion
+          mkdir -p app/src/main/res/values
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "LWCompanion"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.lwcompanion'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.lwcompanion'
+                  minSdk 23
+                  targetSdk 28
+                  versionCode 1
+                  versionName '2.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+              <application
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:label="LW Companion">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".FloatingService"
+                      android:exported="false"/>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/lwcompanion/MainActivity.java <<'EOF'
+          package com.lwcompanion;
+
+          import android.app.*;
+          import android.os.*;
+          import android.content.*;
+          import android.net.Uri;
+          import android.provider.Settings;
+          import android.widget.*;
+
+          public class MainActivity extends Activity {
+              public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  Button start = new Button(this);
+                  start.setText("START FLOATING COMPANION");
+                  setContentView(start);
+
+                  start.setOnClickListener(v -> {
+                      if (!Settings.canDrawOverlays(this)) {
+                          Intent i = new Intent(
+                              Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:" + getPackageName())
+                          );
+                          startActivity(i);
+                      } else {
+                          startService(new Intent(this, FloatingService.class));
+                          Toast.makeText(this, "Companion started", Toast.LENGTH_SHORT).show();
+                      }
+                  });
+              }
+
+              protected void onResume() {
+                  super.onResume();
+                  if (Settings.canDrawOverlays(this)) {
+                      startService(new Intent(this, FloatingService.class));
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/lwcompanion/FloatingService.java <<'EOF'
+          package com.lwcompanion;
+
+          import android.app.*;
+          import android.os.*;
+          import android.graphics.PixelFormat;
+          import android.view.*;
+          import android.widget.*;
+
+          public class FloatingService extends Service {
+              WindowManager wm;
+              View button, panel;
+
+              public IBinder onBind(Intent i) { return null; }
+
+              public void onCreate() {
+                  super.onCreate();
+                  wm = (WindowManager)getSystemService(WINDOW_SERVICE);
+
+                  button = new Button(this);
+                  ((Button)button).setText("LW");
+
+                  WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  );
+
+                  p.gravity = Gravity.TOP | Gravity.START;
+                  p.x = 30;
+                  p.y = 250;
+                  wm.addView(button,p);
+
+                  button.setOnTouchListener(new View.OnTouchListener() {
+                      float x,y;
+                      public boolean onTouch(View v, android.view.MotionEvent e) {
+                          if(e.getAction()==MotionEvent.ACTION_DOWN) {
+                              x=e.getRawX(); y=e.getRawY(); return true;
+                          }
+                          if(e.getAction()==MotionEvent.ACTION_UP) {
+                              if(Math.abs(e.getRawX()-x)<10 &&
+                                 Math.abs(e.getRawY()-y)<10) showMenu();
+                              return true;
+                          }
+                          if(e.getAction()==MotionEvent.ACTION_MOVE) {
+                              p.x=(int)e.getRawX()-v.getWidth()/2;
+                              p.y=(int)e.getRawY()-v.getHeight()/2;
+                              wm.updateViewLayout(v,p);
+                              return true;
+                          }
+                          return true;
+                      }
+                  });
+              }
+
+              void showMenu() {
+                  if(panel!=null) {
+                      wm.removeView(panel);
+                      panel=null;
+                      return;
+                  }
+
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(1);
+                  box.setPadding(25,25,25,25);
+                  box.setBackgroundColor(0xff14251a);
+
+                  TextView title = new TextView(this);
+                  title.setText("LW COMPANION v2.0");
+                  title.setTextColor(0xff20ff69);
+                  box.addView(title);
+
+                  String[] items = {
+                      "Weapon Reference",
+                      "Skin Collection",
+                      "Character Preview",
+                      "Companion Settings",
+                      "Close Menu"
+                  };
+
+                  for(String item:items) {
+                      Button b = new Button(this);
+                      b.setText(item);
+                      box.addView(b);
+                      if(item.equals("Close Menu")) {
+                          b.setOnClickListener(v -> {
+                              wm.removeView(panel);
+                              panel=null;
+                          });
+                      }
+                  }
+
+                  panel=box;
+
+                  WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  );
+
+                  p.gravity=Gravity.CENTER;
+                  wm.addView(panel,p);
+              }
+
+              public void onDestroy() {
+                  if(panel!=null) wm.removeView(panel);
+                  if(button!=null) wm.removeView(button);
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LW-Companion-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
