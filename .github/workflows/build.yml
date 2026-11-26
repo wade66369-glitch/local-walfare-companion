@@ -140,6 +140,7 @@ jobs:
           import android.graphics.PixelFormat;
           import android.view.*;
           import android.widget.*;
+          import android.content.Intent;
 
           public class FloatingService extends Service {
               WindowManager wm;
